@@ -1,6 +1,6 @@
 import type { Env } from "./types.js";
 import { handleSubmit } from "./submit.js";
-import { serveWithFreshComments } from "./html-rewriter.js";
+import { serveWithFreshComments, paginateComments, hidePausedForms } from "./html-rewriter.js";
 import { classifyComment } from "./classify.js";
 import { requireAuth } from "./auth.js";
 import { handleGetModLog } from "./mod-log.js";
@@ -197,47 +197,17 @@ async function route(request: Request, env: Env): Promise<Response> {
     return new Response(original.body, { status: original.status, headers });
   }
 
-  // No API route matched — serve static assets (landing site)
+  // No API route matched — serve static assets (landing site). HTML pages get
+  // their comment section paginated (COMMENTS_PER_PAGE) and the form hidden
+  // on paused slugs.
   if (env.ASSETS) {
-    const assetRes = await env.ASSETS.fetch(request);
-    // If this is an HTML page, check for paused slugs and hide comment forms
-    const ct = assetRes.headers.get("Content-Type") ?? "";
+    let res = await env.ASSETS.fetch(request);
+    const ct = res.headers.get("Content-Type") ?? "";
     if (ct.includes("text/html") && request.method === "GET") {
-      const { results } = await env.DB.prepare(
-        "SELECT key FROM meta WHERE key LIKE 'slug_paused:%'",
-      ).all<{ key: string }>();
-      if (results && results.length > 0) {
-        const pausedSlugs = new Set(results.map((r) => r.key.replace("slug_paused:", "")));
-        let formIsPaused = false;
-        const pausedMsg = '<p style="color: var(--color-muted, #888); font-style: italic; margin: 1rem 0;">Comments are paused on this page.</p>';
-        const rewritten = new HTMLRewriter()
-          .on(".comment-form input[name='slug']", {
-            element(el) {
-              const val = el.getAttribute("value") ?? "";
-              formIsPaused = pausedSlugs.has(val);
-              if (formIsPaused) el.remove();
-            },
-          })
-          .on(".comment-form div, .comment-form button", {
-            element(el) {
-              if (formIsPaused) el.remove();
-            },
-          })
-          .on(".comment-form", {
-            element(el) {
-              el.onEndTag((end) => {
-                if (formIsPaused) end.before(pausedMsg, { html: true });
-              });
-            },
-          })
-          .transform(assetRes);
-        return new Response(rewritten.body, {
-          status: assetRes.status,
-          headers: assetRes.headers,
-        });
-      }
+      res = await paginateComments(res, request, env);
+      res = await hidePausedForms(res, env);
     }
-    return assetRes;
+    return res;
   }
   return new Response("Not found", { status: 404 });
 }

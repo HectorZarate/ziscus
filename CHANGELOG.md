@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0 — 2026-12-02
+
+### Features
+- **Comment pagination** (`COMMENTS_PER_PAGE`) on pages the Worker serves from `[assets]`. The Worker replaces the baked comment list with one page read live from D1. It shows the newest page by default, oldest first within the page, with "← Older comments / Page N of M / Newer comments →" links (`?comments_page=N`, `rel="prev"`/`"next"`). Pages are numbered from the oldest comment, so a page's URL keeps showing the same comments as new ones arrive. The slug comes from the page's own comment form, so it works with any generator's output and needs no rebuild. Pages without a ziscus form, slugs with no comments, and D1 failures serve the baked page unchanged. Paginated responses are `Cache-Control: no-store`.
+- The flash preview after posting shows the newest page too, so the new comment is on it.
+
+### Housekeeping
+- The paused-slug form rewrite moved from `index.ts` into `html-rewriter.ts` (`hidePausedForms`) and runs after pagination.
+
 ## 0.8.0 — 2026-12-02
 
 ### Fixes

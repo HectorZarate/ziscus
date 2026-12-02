@@ -41,6 +41,12 @@ export interface Env {
    */
   HOLD_LINKS?: string;
   /**
+   * Comments per page on pages the Worker serves (ASSETS). When set, the
+   * comment section is rendered live from D1 one page at a time, newest page
+   * first, with ?comments_page=N links to older pages. Unset: off.
+   */
+  COMMENTS_PER_PAGE?: string;
+  /**
    * Spam verdicts after which an IP's new comments go straight to spam.
    * Default 2; "0" disables.
    */

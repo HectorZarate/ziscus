@@ -93,9 +93,12 @@ GITHUB_REPO = "you/your-site-repo"    # receives repository_dispatch rebuild tri
 # REQUIRE_ENGLISH = "on"              # reject non-English comments (default "off")
 # HOLD_LINKS = "off"                  # default "on": comments with links never auto-approve
 # SPAM_STRIKES = "2"                  # spam verdicts before an IP goes straight to spam ("0" = off)
+# COMMENTS_PER_PAGE = "20"            # paginate comments on pages this Worker serves (needs [assets])
 
 # Optional — serve your static site from the same Worker (this is how ziscus.com
-# runs). Enables the instant "see your own comment" preview.
+# runs). Enables the instant "see your own comment" preview and, with
+# COMMENTS_PER_PAGE, comment pagination: the newest page is shown first, and
+# "Older comments" links use ?comments_page=N, rendered live from D1.
 # [assets]
 # directory = "_site"
 # binding = "ASSETS"
