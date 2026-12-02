@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { classifyComment } from "./classify.js";
+import { classifyComment, CLASSIFIER_MODEL } from "./classify.js";
 import type { Env } from "./types.js";
 
 function mockEnv(response?: string | Error): Env {
@@ -117,13 +117,24 @@ describe("classifyComment", () => {
     expect(userMessage).not.toContain(">");
   });
 
+  // --- Prompt ---
+
+  it("tells the model to hold, not approve, when unsure", async () => {
+    const env = mockEnv("approve");
+    await classifyComment("Alice", "Great post!", env);
+    const system: string = (env.AI_MOD!.run as ReturnType<typeof vi.fn>).mock.calls[0][1].messages[0].content;
+    expect(system).toMatch(/When unsure, answer review, never approve/);
+    expect(system).not.toMatch(/when in doubt, approve/i);
+  });
+
   // --- Model call shape ---
 
   it("calls AI with correct model and parameters", async () => {
     const env = mockEnv("approve");
     await classifyComment("Alice", "Great post!", env);
     const call = (env.AI_MOD!.run as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(call[0]).toBe("@cf/meta/llama-3.1-8b-instruct-fast");
+    expect(call[0]).toBe(CLASSIFIER_MODEL);
+    expect(CLASSIFIER_MODEL).toBe("@cf/meta/llama-3.1-8b-instruct-fast");
     expect(call[1].max_tokens).toBe(5);
     expect(call[1].temperature).toBe(0);
     expect(call[1].stream).toBe(false);

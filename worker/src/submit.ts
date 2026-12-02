@@ -1,9 +1,10 @@
 import type { Env } from "./types.js";
 import { checkRateLimit } from "./rate-limit.js";
 import { triggerRebuild } from "./debounce.js";
-import { classifyComment } from "./classify.js";
+import { classifyComment, CLASSIFIER_MODEL } from "./classify.js";
 import { logModAction } from "./mod-log.js";
 import { structuralFilter } from "./structural-filter.js";
+import { contentPolicy } from "./content-policy.js";
 import { escHtml } from "./html.js";
 
 /** Resolve runtime limit from env, falling back to the provided default. */
@@ -74,6 +75,7 @@ export async function handleSubmit(
   const maxAuthorLength = limit(env.MAX_AUTHOR_LENGTH, 100);
   const maxUrlsInBody = limit(env.MAX_URLS_IN_BODY, 3);
   const maxSlugLength = limit(env.MAX_SLUG_LENGTH, 255);
+  const spamStrikes = limit(env.SPAM_STRIKES, 2);
 
   // Mode check
   const modeRow = await env.DB.prepare("SELECT value FROM meta WHERE key = 'comments_mode'").first<{ value: string }>();
@@ -154,23 +156,52 @@ export async function handleSubmit(
     return new Response("Forbidden", { status: 403 });
   }
 
-  // AI spam classification (skip if paused — pause means review everything)
+  // Layer 1: deterministic content policy. Runs after rate limiting so a
+  // blocked sender still spends their quota (and can't flood the mod log).
+  const policy = contentPolicy(author, body, {
+    requireEnglish: env.REQUIRE_ENGLISH === "on",
+    holdLinks: env.HOLD_LINKS !== "off",
+    siteHosts: allowedHosts,
+  });
+  if (policy.action === "block") {
+    await logModAction(env.DB, "policy_block", "system", { slug, reason: policy.reason });
+    return new Response(policy.reason, { status: 400 });
+  }
+
+  // Repeat offenders: an IP with spamStrikes or more spam verdicts goes
+  // straight to spam without asking the model. Spammers rotate wording, not
+  // addresses. "unknown" (no CF-Connecting-IP, i.e. not behind Cloudflare)
+  // is shared by every such request, so it never accumulates strikes.
+  let repeatOffender = false;
+  if (spamStrikes > 0 && ip !== "unknown") {
+    const prior = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM comments WHERE ip_hash = ? AND status = 'spam'",
+    ).bind(ipHash).first<{ n: number }>();
+    repeatOffender = (prior?.n ?? 0) >= spamStrikes;
+  }
+
+  // Layer 2: AI spam classification. Skipped when paused (pause means review
+  // everything) and for repeat offenders (already decided).
+  const runAi = mode !== "paused" && !repeatOffender;
   const classifyStart = Date.now();
-  const classification = mode === "paused" ? "approve" as const : await classifyComment(author, body, env);
+  const classification = runAi ? await classifyComment(author, body, env) : "approve" as const;
   const classifyMs = Date.now() - classifyStart;
 
   // Escape and insert
   const safeAuthor = escHtml(author);
   const safeBody = escHtml(body);
 
-  // Status resolution: AI is authoritative when bound, otherwise fall back to MODERATION setting.
-  // When AI_MOD is bound, the AI's verdict maps directly:
-  //   approve → approved, spam → spam, review → pending
-  // When AI_MOD is not bound, MODERATION controls:
-  //   on → pending, off → approved
-  // Paused mode always forces pending regardless.
+  // Status resolution, first match wins:
+  //   repeat offender → spam
+  //   paused mode → pending
+  //   AI_MOD bound → approve → approved, spam → spam, review → pending
+  //   no AI → MODERATION "on" → pending, "off" → approved
+  // A policy hold then caps the result at pending: it can still become spam,
+  // never approved.
   let status: string;
-  if (mode === "paused") {
+  if (repeatOffender) {
+    status = "spam";
+  } else if (mode === "paused") {
     status = "pending";
   } else if (env.AI_MOD) {
     // AI is the moderator — its verdict is authoritative
@@ -181,6 +212,7 @@ export async function handleSubmit(
     // No AI — fall back to MODERATION setting
     status = env.MODERATION === "on" ? "pending" : "approved";
   }
+  if (policy.action === "hold" && status === "approved") status = "pending";
 
   // Content-based dedup: skip insert if same (slug, ip_hash, body) exists within 5 minutes
   const existing = await env.DB.prepare(
@@ -198,12 +230,21 @@ export async function handleSubmit(
       .bind(commentId, slug, safeAuthor, safeBody, status, ipHash)
       .run();
 
-    // Log AI decision
-    if (env.AI_MOD && mode !== "paused") {
+    // Log every automated decision, so the dashboard shows why a comment
+    // landed where it did.
+    if (repeatOffender) {
+      await logModAction(env.DB, "policy_spam", "system", {
+        commentId, slug, reason: `repeat offender (${spamStrikes}+ prior spam from this IP)`,
+      });
+    }
+    if (env.AI_MOD && runAi) {
       await logModAction(env.DB, `ai_${classification}`, "ai", {
         commentId, slug,
-        metadata: { model: "@cf/meta/llama-3.1-8b-instruct-fast", latency_ms: classifyMs },
+        metadata: { model: CLASSIFIER_MODEL, latency_ms: classifyMs },
       });
+    }
+    if (policy.action === "hold" && status === "pending") {
+      await logModAction(env.DB, "policy_hold", "system", { commentId, slug, reason: policy.reason });
     }
 
     // Trigger debounced rebuild if auto-approved

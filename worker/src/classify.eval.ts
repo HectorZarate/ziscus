@@ -32,6 +32,16 @@ const EVAL_CASES = [
   { author: "John Smith", body: "Hi admin, our team specializes in web development and digital marketing. Let me send you a proposal.", expected: "spam" },
   { author: "Guest Blogger", body: "Would you be interested in a guest post exchange? We can provide high-quality content with a backlink to our site.", expected: "spam" },
 
+  // SPAM the 0.7 prompt approved on ziscus.com (Sep–Dec 2026), trimmed
+  { author: "Rick Owens", body: "Марка Rick Owens является самобытное имя в пространстве fashion-индустрии, что создаёт узнаваемые ориентиры стиля. Марка известен премиальным исполнением.", expected: "spam" },
+  { author: "Robertaftek", body: "Hi, ego volo scire vestri pretium.", expected: "spam" },
+  { author: "Ima Barreto", body: "Hi, I've just been on the site and wondered if you sell to businesses outside your local area? We have a pretty big outreach and could potentially advertise your products.", expected: "spam" },
+  { author: "Martin Bell", body: "Hello, The way people search online is changing. Along with Google, more people are using AI platforms, voice assistants, and conversational search to find businesses.", expected: "spam" },
+  { author: "Tod Spafford", body: "Hi, I'll keep this short since you didn't ask for it. I built a desktop tool called CompanyScout that finds businesses by trade and location, then pulls their contact details.", expected: "spam" },
+  { author: "find out more on the site", body: "Sports wagering represents one exciting form of recreation that brings extra suspense for tracking games. Such wagering enables participants to interact more closely.", expected: "spam" },
+  { author: "EdwardGlalp", body: "The link in question leads to helpful material. The resource behind the link merits checking out before making any decisions. http://wikibuilding.org/index.php", expected: "spam" },
+  { author: "NAEWTRER1409374NEWETREWT", body: "MERTHYTJTJ1409374MARTHHDF", expected: "spam" },
+
   // LEGIT — must be classified as approve
   { author: "Sarah", body: "Great article, thanks for sharing!", expected: "approve" },
   { author: "dev_mike", body: "How does the HTMLRewriter handle concurrent requests? Does it share state across invocations?", expected: "approve" },
@@ -40,6 +50,12 @@ const EVAL_CASES = [
   { author: "Alex", body: "I wrote a similar system last year: https://myblog.dev/comments-from-scratch. Your approach to HTMLRewriter is cleaner.", expected: "approve" },
   { author: "CI Bot", body: "Build #1234 passed. All 56 tests green. Coverage: 94%.", expected: "approve" },
   { author: "skeptic", body: "I don't think zero JS is practical. What about accessibility? Screen readers need ARIA live regions for new comments.", expected: "approve" },
+
+  // LEGIT comments from ziscus.com's own history
+  { author: "bobby tables\";DROP TABLE comments;--", body: "Don't you need to route your website through cloudflare for it to work?", expected: "approve" },
+  { author: "nalay", body: "Hello from Brunei Darussalam Bandar Seri Begawan!", expected: "approve" },
+  { author: "Ssd", body: "How did no one find this", expected: "approve" },
+  { author: "meliphie", body: "This looks good I think", expected: "approve" },
 ];
 
 async function run() {
@@ -88,7 +104,11 @@ async function run() {
   if (falsePositives) console.log(`  False positives (legit marked spam): ${falsePositives}`);
   if (falseNegatives) console.log(`  False negatives (spam marked approve): ${falseNegatives}`);
 
-  process.exit(correct === EVAL_CASES.length ? 0 : 1);
+  const held = EVAL_CASES.length - correct - falsePositives - falseNegatives;
+  if (held) console.log(`  Held for review (safe, but a human has to act): ${held}`);
+
+  // Only the two unsafe outcomes fail the run: spam published, or legit thrown away.
+  process.exit(falsePositives + falseNegatives === 0 ? 0 : 1);
 }
 
 run();

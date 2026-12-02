@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.0 — 2026-12-02
+
+### Fixes
+- **Spam published on ziscus.com**: between September and December 2026, 66 spam comments were auto-approved. They were Russian SEO articles (Rick Owens, crypto exchanges, insulation), a bot asking "what's your price?" in 25 languages, HTML link drops, and English cold outreach. The classifier prompt said "when in doubt, approve", and the AI's verdict is authoritative, so an 8B model's guess went straight to the public page. The prompt now names those patterns and answers `review` when unsure. Nothing else checked the comment before the model did.
+
+### Features
+- **Content policy layer** (`worker/src/content-policy.ts`), between the structural filter and the AI:
+  - *Blocked with 400, nothing stored*: an author name that is a web address (`rick-owens-77.ru`), a bot-generated name (`NAEWTRER1409374NEWETREWT`), HTML or BBCode link markup in the body, and, with `REQUIRE_ENGLISH = "on"`, a comment that isn't in English or a name not written in Latin script. The English check is a word-frequency heuristic tuned on ziscus.com's history: every legitimate English comment passes, and very short text that carries no evidence either way passes too.
+  - *Held in pending*: a comment containing a link or bare domain (`HOLD_LINKS`, default `"on"`), or one that names the site's own host (cold outreach opens with "Hello example.com"). The AI can still send a held comment to spam, but can no longer approve it.
+- **Repeat offenders**: once an IP has `SPAM_STRIKES` (default 2) spam verdicts, its new comments go straight to spam without a model call.
+- Every automated decision is now in the mod log: `policy_block` (with the reason), `policy_hold`, `policy_spam`, alongside the existing `ai_*` entries.
+- `classify.eval.ts` gained the real spam that got through and real legitimate comments. It now fails only on an unsafe outcome (spam approved, or a legitimate comment marked spam) and reports `review` separately.
+
+### Upgrade notes
+- `HOLD_LINKS` defaults to `"on"`: comments with links that used to auto-approve now wait in pending. Set `HOLD_LINKS = "off"` to keep the old behaviour.
+- `REQUIRE_ENGLISH` defaults to `"off"`.
+
 ## 0.7.0 — 2026-08-26
 
 ### Fixes

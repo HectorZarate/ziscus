@@ -522,3 +522,121 @@ describe("redirect parameter validation", () => {
     expect(res.headers.get("Location")).toBe("/local/page");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Content policy and repeat offenders (wiring; rules are in content-policy.test.ts)
+// ---------------------------------------------------------------------------
+
+describe("content policy in handleSubmit", () => {
+  beforeEach(async () => {
+    await initDb();
+    for (const t of ["comments", "rate_limits", "meta", "banned_ips", "mod_log"]) {
+      await env.DB.prepare(`DELETE FROM ${t}`).run();
+    }
+  });
+
+  /** Auto-approving env (no AI, MODERATION off) plus overrides. */
+  function policyEnv(extra: Record<string, string> = {}) {
+    const e = { ...env, MODERATION: "off", ...extra } as typeof env;
+    delete (e as unknown as Record<string, unknown>).AI_MOD;
+    delete (e as unknown as Record<string, unknown>).ALLOWED_ORIGINS;
+    return e;
+  }
+
+  function fromIp(ip: string, fields: { author?: string; body?: string }) {
+    return makeRequest(fields, { "CF-Connecting-IP": ip });
+  }
+
+  async function statuses() {
+    const { results } = await env.DB.prepare("SELECT status FROM comments ORDER BY rowid")
+      .all<{ status: string }>();
+    return (results ?? []).map((r) => r.status);
+  }
+
+  async function modActions() {
+    const { results } = await env.DB.prepare("SELECT action, reason FROM mod_log ORDER BY rowid")
+      .all<{ action: string; reason: string }>();
+    return results ?? [];
+  }
+
+  it("rejects non-English with 400 when REQUIRE_ENGLISH=on, stores nothing, logs the block", async () => {
+    const res = await handleSubmit(
+      makeRequest({ author: "Robertaftek", body: "Zdravo, htio sam znati vašu cijenu." }),
+      policyEnv({ REQUIRE_ENGLISH: "on" }),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.text()).toBe("Comments must be written in English");
+    expect(await statuses()).toEqual([]);
+    expect(await modActions()).toEqual([
+      { action: "policy_block", reason: "Comments must be written in English" },
+    ]);
+  });
+
+  it("accepts non-English when REQUIRE_ENGLISH is unset (library default)", async () => {
+    const res = await handleSubmit(
+      makeRequest({ body: "Zdravo, htio sam znati vašu cijenu." }),
+      policyEnv(),
+    );
+    expect(res.status).toBe(303);
+    expect(await statuses()).toEqual(["approved"]);
+  });
+
+  it("rejects an author name that is a web address", async () => {
+    const res = await handleSubmit(makeRequest({ author: "rick-owens-77.ru" }), policyEnv());
+    expect(res.status).toBe(400);
+    expect(await statuses()).toEqual([]);
+  });
+
+  it("holds a comment with a link in pending even when it would auto-approve", async () => {
+    const res = await handleSubmit(
+      makeRequest({ body: "I wrote about this too: https://myblog.dev/post" }),
+      policyEnv(),
+    );
+    expect(res.status).toBe(303);
+    expect(res.headers.get("Set-Cookie")).toBeNull();
+    expect(await statuses()).toEqual(["pending"]);
+    expect(await modActions()).toEqual([{ action: "policy_hold", reason: "contains a link" }]);
+  });
+
+  it("auto-approves links when HOLD_LINKS=off", async () => {
+    await handleSubmit(
+      makeRequest({ body: "I wrote about this too: https://myblog.dev/post" }),
+      policyEnv({ HOLD_LINKS: "off" }),
+    );
+    expect(await statuses()).toEqual(["approved"]);
+  });
+
+  it("sends a repeat offender's next comment straight to spam", async () => {
+    const e = policyEnv();
+    await handleSubmit(fromIp("203.0.113.7", { body: "First innocent-looking comment." }), e);
+    await handleSubmit(fromIp("203.0.113.7", { body: "Second innocent-looking comment." }), e);
+    await env.DB.prepare("UPDATE comments SET status = 'spam'").run();
+    await env.DB.prepare("DELETE FROM mod_log").run();
+
+    await handleSubmit(fromIp("203.0.113.7", { body: "Many thanks for the information." }), e);
+    expect(await statuses()).toEqual(["spam", "spam", "spam"]);
+    expect((await modActions()).map((a) => a.action)).toEqual(["policy_spam"]);
+
+    // A different IP is unaffected.
+    await handleSubmit(fromIp("198.51.100.1", { body: "Many thanks for the information." }), e);
+    expect((await statuses()).at(-1)).toBe("approved");
+  });
+
+  it("SPAM_STRIKES=0 disables the repeat-offender rule", async () => {
+    const e = policyEnv({ SPAM_STRIKES: "0" });
+    await handleSubmit(fromIp("203.0.113.8", { body: "First comment here." }), e);
+    await handleSubmit(fromIp("203.0.113.8", { body: "Second comment here." }), e);
+    await env.DB.prepare("UPDATE comments SET status = 'spam'").run();
+    await handleSubmit(fromIp("203.0.113.8", { body: "Third comment here." }), e);
+    expect((await statuses()).at(-1)).toBe("approved");
+  });
+
+  it("never counts strikes against requests without CF-Connecting-IP", async () => {
+    const e = policyEnv();
+    await handleSubmit(makeRequest({ body: "First comment here." }), e);
+    await handleSubmit(makeRequest({ body: "Second comment here." }), e);
+    await env.DB.prepare("UPDATE comments SET status = 'spam'").run();
+    await handleSubmit(makeRequest({ body: "Third comment here." }), e);
+    expect((await statuses()).at(-1)).toBe("approved");
+  });
+});

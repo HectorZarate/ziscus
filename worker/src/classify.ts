@@ -2,19 +2,31 @@ import type { Env } from "./types.js";
 
 export type Classification = "approve" | "spam" | "review";
 
-const MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
+export const CLASSIFIER_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
 const MAX_BODY_CHARS = 500;
 const AI_TIMEOUT_MS = 3000;
 
-const SYSTEM_PROMPT = `You classify blog comments as approve, spam, or review.
+/**
+ * The verdict is authoritative ("approve" publishes immediately), so the
+ * prompt is written to fail towards "review": a held legitimate comment costs
+ * a click in the dashboard, a published spam comment is public. Until 0.8.0 it
+ * said "when in doubt, approve", and an 8B model approved Russian SEO
+ * articles, multilingual "what's your price?" probes and cold outreach.
+ */
+const SYSTEM_PROMPT = `You moderate comments posted on a website. Classify each comment as approve, spam, or review.
 
-approve: any legitimate comment. Short reactions ("nice", "thanks", "+1"), technical questions, feedback, criticism, bug reports, bot status updates, and links to related content are all legitimate. When in doubt, approve.
+spam: anything that is not a genuine reader responding to the page. This includes:
+- advertising or promoting a product, service, brand, shop, casino, betting, crypto exchange, adult content, or giveaway
+- cold outreach to the site owner: SEO, web design, marketing, B2B data or leads, followers, "I visited your website", "I wanted to know your price"
+- SEO filler: a generic article or praise about a topic unrelated to the page
+- link drops: a comment that is mostly a URL, or exists to point at a URL
+- gibberish, keyboard mashing, or random strings
 
-spam: unsolicited commercial content. SEO pitches, marketing services, crypto/trading schemes, fake earnings claims, guest post requests with backlinks, and "contact me for a proposal" outreach.
+approve: a genuine reader. Questions, feedback, criticism, bug reports, short reactions ("nice", "thanks", "+1"), and test posts.
 
-review: only when you genuinely cannot tell. This should be rare.
+review: you are not sure. When unsure, answer review, never approve.
 
-Respond with one word only.`;
+Respond with one word only: approve, spam, or review.`;
 
 export async function classifyComment(
   author: string,
@@ -28,7 +40,7 @@ export async function classifyComment(
 
   try {
     const result = await Promise.race([
-      (env.AI_MOD.run as Function)(MODEL, {
+      (env.AI_MOD.run as Function)(CLASSIFIER_MODEL, {
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
           { role: "user", content: `Author: ${safeAuthor}\nComment: ${safeBody}` },

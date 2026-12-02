@@ -30,6 +30,21 @@ export interface Env {
   MAX_URLS_IN_BODY?: string;
   /** Max characters allowed in a slug. Default 255. */
   MAX_SLUG_LENGTH?: string;
+  /**
+   * "on" rejects comments that aren't written in English (heuristic, see
+   * content-policy.ts). Default "off".
+   */
+  REQUIRE_ENGLISH?: string;
+  /**
+   * "on" (default) never auto-approves a comment containing a link or bare
+   * domain: it waits in pending. "off" lets the AI decide.
+   */
+  HOLD_LINKS?: string;
+  /**
+   * Spam verdicts after which an IP's new comments go straight to spam.
+   * Default 2; "0" disables.
+   */
+  SPAM_STRIKES?: string;
 }
 
 /**

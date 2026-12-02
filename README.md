@@ -23,8 +23,11 @@ Inspired by [giscus](https://github.com/giscus/giscus), but different:
   - Up to ~25,000 comments per day and ~10 million stored on the [Cloudflare free tier](https://developers.cloudflare.com/d1/platform/pricing/)
 - **Moderation tooling**
   - Auto-approve, or review first with approve / reject / spam / ban
+- **Spam defence in layers**
+  - Deterministic rules first: web addresses as names, HTML/BBCode links, bot-generated names, optional English-only
+  - Comments with links wait for a human instead of auto-publishing; IPs with repeated spam go straight to spam
 - **Optional AI mod**
-  - [Workers AI](https://developers.cloudflare.com/workers-ai/) blocks spam on submission, legitimate comments go through instantly
+  - [Workers AI](https://developers.cloudflare.com/workers-ai/) blocks spam on submission, legitimate comments go through instantly; when unsure, it holds the comment for review
   - ~3,000 classifications per day on the free tier
 - **Admin dashboard**
   - Server-rendered HTML, no JavaScript required
@@ -87,6 +90,9 @@ ALLOWED_ORIGINS = "myblog.com"        # comma-separated hosts allowed to POST /s
 MODERATION = "off"                    # "on" holds new comments for review
 RATE_LIMIT = "30"                     # comments per IP per hour
 GITHUB_REPO = "you/your-site-repo"    # receives repository_dispatch rebuild triggers
+# REQUIRE_ENGLISH = "on"              # reject non-English comments (default "off")
+# HOLD_LINKS = "off"                  # default "on": comments with links never auto-approve
+# SPAM_STRIKES = "2"                  # spam verdicts before an IP goes straight to spam ("0" = off)
 
 # Optional — serve your static site from the same Worker (this is how ziscus.com
 # runs). Enables the instant "see your own comment" preview.
